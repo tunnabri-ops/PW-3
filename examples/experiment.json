@@ -1,0 +1,1 @@
+{"currency":"USD","days":14,"looks":2,"name":"Annual-first paywall vs monthly-first","split":[0.5,0.5],"variants":[{"name":"control","price":11.99,"purchases":2412,"refundRevenue":1152,"refunds":96,"revenue":28944,"trials":3910,"views":48210},{"name":"annual-first","price":15.99,"purchases":2290,"refundRevenue":1936,"refunds":121,"revenue":36640,"trials":3688,"views":48155}]}
