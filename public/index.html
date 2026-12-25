@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PW-3 — Paywall decision studio</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --accent: #2563eb; }
+  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 960px; padding: 24px 16px 64px; line-height: 1.5; }
+  h1 { font-size: 1.6rem; margin-bottom: 4px; }
+  .sub { opacity: .75; margin-top: 0; }
+  textarea { width: 100%; min-height: 180px; font-family: ui-monospace, monospace; font-size: 13px; box-sizing: border-box; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 10px 18px; font-size: 15px; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .verdict { border: 2px solid var(--accent); border-radius: 12px; padding: 14px 18px; margin: 18px 0; }
+  .verdict h2 { margin: 0 0 6px; }
+  .warn { color: #b45309; }
+  label.check { display: block; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  section { margin-top: 40px; }
+</style>
+</head>
+<body>
+<h1>PW-3 — Paywall decision studio</h1>
+<p class="sub">Paste a paywall A/B test. Get a ship / hold / roll back / iterate verdict with the money attached. Everything runs locally; nothing leaves this machine.</p>
+
+<section>
+  <h2>Experiment</h2>
+  <textarea id="experiment" aria-label="Experiment JSON"></textarea>
+  <p><button id="analyze">Analyse</button></p>
+  <div id="result"></div>
+</section>
+
+<section>
+  <h2>Paywall audit</h2>
+  <p>Tick what is true today. The score and the ranked fixes update as you go.</p>
+  <div id="checklist"></div>
+  <div id="audit-result"></div>
+</section>
+
+<script>
+const fmtPct = (x, d = 2) => (x * 100).toFixed(d) + '%';
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function loadDemo() {
+  const demo = await (await fetch('/api/demo')).json();
+  document.getElementById('experiment').value = JSON.stringify(demo.experiment, null, 2);
+  const list = document.getElementById('checklist');
+  list.innerHTML = demo.checklist.map((item) =>
+    `<label class="check"><input type="checkbox" data-id="${item.id}" ${demo.audit[item.id] === true ? 'checked' : ''}> <strong>[${esc(item.category)}]</strong> ${esc(item.label)}</label>`
+  ).join('');
+  list.addEventListener('change', runAudit);
+  runAudit();
+  analyze();
+}
+
+async function analyze() {
+  const box = document.getElementById('result');
+  let experiment;
+  try { experiment = JSON.parse(document.getElementById('experiment').value); }
+  catch (e) { box.innerHTML = `<p class="warn">JSON error: ${esc(e.message)}</p>`; return; }
+  const res = await fetch('/api/analyze', { method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({ experiment }) });
+  const data = await res.json();
+  if (!res.ok) { box.innerHTML = `<p class="warn">${esc(data.error)}</p>`; return; }
+  const rows = data.metrics.map((m) => `<tr><td>${esc(m.name)}</td><td>${m.denominator.toLocaleString()}</td><td>${fmtPct(m.conversion.rate)}</td><td>${data.currency} ${m.netRevenue.toFixed(2)}</td><td>${data.currency} ${m.revenuePerDenominator.toFixed(4)}</td><td>${m.refundRate ? fmtPct(m.refundRate.rate, 1) : '—'}</td></tr>`).join('');
+  const verdicts = data.comparisons.map((c) => `
+    <div class="verdict"><h2>${esc(c.variant)}: ${esc(c.decision.label)}</h2>
+    <p>Conversion ${fmtPct(c.conversion.controlRate)} → ${fmtPct(c.conversion.treatmentRate)} (p=${c.conversion.pValue.toFixed(3)}).
+    Revenue per ${esc(c.denominatorKind)} ${data.currency} ${c.revenue.controlMean.toFixed(4)} → ${data.currency} ${c.revenue.treatmentMean.toFixed(4)} (p=${c.revenue.pValue.toFixed(3)}).
+    Shipping value per 10,000 ${esc(c.denominatorKind)}: ${data.currency} ${c.valuePer10k.point.toFixed(2)}.</p>
+    ${c.decision.reasons.map((r) => `<p>${esc(r)}</p>`).join('')}</div>`).join('');
+  const warnings = data.warnings.map((w) => `<p class="warn">⚠ ${esc(w)}</p>`).join('');
+  box.innerHTML = `<table><tr><th>Variant</th><th>Denominator</th><th>Conversion</th><th>Net revenue</th><th>Revenue / denom.</th><th>Refund rate</th></tr>${rows}</table>${verdicts}${warnings}`;
+}
+
+async function runAudit() {
+  const answers = {};
+  document.querySelectorAll('#checklist input').forEach((el) => { answers[el.dataset.id] = el.checked; });
+  const res = await fetch('/api/audit', { method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({ answers }) });
+  const data = await res.json();
+  document.getElementById('audit-result').innerHTML =
+    `<div class="verdict"><h2>Audit score: ${data.score}/100</h2>` +
+    (data.fixes.length
+      ? '<ol>' + data.fixes.slice(0, 6).map((f) => `<li><strong>[${esc(f.category)}]</strong> ${esc(f.fix)}</li>`).join('') + '</ol>'
+      : '<p>Every item done. Next lever is a priced experiment.</p>') +
+    '</div>';
+}
+
+document.getElementById('analyze').addEventListener('click', analyze);
+loadDemo();
+</script>
+</body>
+</html>
